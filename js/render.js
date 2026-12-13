@@ -213,13 +213,7 @@
     }
 
     // which of the owner's plots / pads is under a sim-space point
-    function cellAt(owner, wx, wy) {
-      var g = D.GRID;
-      var lx = D.mirrorX(owner, wx) - g.x0, ly = wy - g.y0;
-      var c = Math.floor(lx / g.cell), r = Math.floor(ly / g.cell);
-      if (c < 0 || c >= g.cols || r < 0 || r >= g.rows) return null;
-      return { c: c, r: r };
-    }
+    function cellAt(owner, wx, wy) { return D.cellAt(owner, wx, wy); }
     function padAt(owner, wx, wy) {
       for (var p = 0; p < 2; p++) {
         var px = D.mirrorX(owner, D.TURRET.pads[p].x), py = D.TURRET.pads[p].y;
@@ -292,7 +286,7 @@
             ring(vx(e.x), e.y, 10, 54, 0.5, COL.brass, 3);
             break;
           case 'turretDown':
-            ring(vx(e.x), e.y, 10, 80, 0.6, colorOf(e.o), 5); spark(vx(e.x), e.y, colorOf(e.o), 24, 220, 0.8, 3); shake = Math.max(shake, 6);
+            ring(vx(e.x), e.y, 10, e.f ? 130 : 80, 0.6, colorOf(e.o), 5); spark(vx(e.x), e.y, colorOf(e.o), e.f ? 40 : 24, 220, 0.8, 3); shake = Math.max(shake, e.f ? 10 : 6);
             break;
           case 'end':
             if (e.w === 0 || e.w === 1) {
@@ -344,8 +338,19 @@
       }
       ctx.stroke();
       ctx.setLineDash([14, 16]);
-      ctx.beginPath(); ctx.moveTo(W / 2, D.LANE_TOP - 20); ctx.lineTo(W / 2, D.LANE_BOTTOM + 20); ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(W / 2, D.LANE_TOP - 20); ctx.lineTo(W / 2, D.MID_Y - D.DIVIDER.half);
+      ctx.moveTo(W / 2, D.MID_Y + D.DIVIDER.half); ctx.lineTo(W / 2, D.LANE_BOTTOM + 20);
+      ctx.stroke();
       ctx.setLineDash([]);
+      // the divider between the two lanes: a wall out of each base, then the channel
+      ctx.beginPath();
+      var dx0 = D.DIVIDER.x0, dx;
+      for (dx = dx0; dx <= W - dx0; dx += 20) { if (dx === dx0) ctx.moveTo(dx, D.MID_Y); else ctx.lineTo(dx, D.MID_Y - D.dividerHalf(dx)); }
+      for (dx = W - dx0; dx >= dx0; dx -= 20) ctx.lineTo(dx, D.MID_Y + D.dividerHalf(dx));
+      ctx.closePath();
+      ctx.fillStyle = COL.ground; ctx.fill();
+      ctx.strokeStyle = COL.laneEdge; ctx.lineWidth = 2 * px; ctx.stroke();
     }
 
     function drawBase(st, o, ui) {
@@ -406,6 +411,21 @@
         if (t.build > 0) hpBar(tx, ty + 38, 50, 1 - t.build / D.BUILD_TICKS, COL.white, 4);
         else hpBar(tx, ty - 44, 54, t.hp / t.maxHp, color, 4);
       }
+      // forward turret (never rebuilt: only a scorched footing is left once it falls)
+      var ft = S.frontOf(st, o), fx2 = vx(ft.x), fy2 = ft.y;
+      ctx.beginPath();
+      for (i = 0; i < 6; i++) ctx.lineTo(fx2 + Math.cos(i / 6 * TAU + TAU / 12) * 40, fy2 + Math.sin(i / 6 * TAU + TAU / 12) * 40);
+      ctx.closePath();
+      if (ft.lvl > 0) {
+        ctx.fillStyle = '#141b30'; ctx.fill();
+        ctx.strokeStyle = color; ctx.lineWidth = 3 * px; ctx.stroke();
+        ctx.save(); ctx.translate(fx2, fy2); shape(ctx, 'turret', 25, dirOf(o), color, darkOf(o), time); ctx.restore();
+        hpBar(fx2, fy2 - 54, 64, ft.hp / ft.maxHp, color, 5);
+      } else {
+        ctx.fillStyle = 'rgba(8,10,18,0.6)'; ctx.fill();
+        ctx.strokeStyle = softOf(o, 0.3); ctx.lineWidth = 1.5 * px; ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(fx2 - 14, fy2 - 14); ctx.lineTo(fx2 + 14, fy2 + 14); ctx.moveTo(fx2 + 14, fy2 - 14); ctx.lineTo(fx2 - 14, fy2 + 14); ctx.stroke();
+      }
       // nexus
       var nx = S.nexusOf(st, o);
       var X = vx(nx.x), Y = nx.y;
@@ -441,7 +461,10 @@
         ctx.save(); ctx.translate(x, y);
         shape(ctx, u.k, vr, dirOf(u.o), colorOf(u.o), darkOf(u.o), time + u.id);
         ctx.restore();
-        if (u.hp < def.hp) hpBar(x, y - vr - 7, Math.max(16, vr * 2), u.hp / def.hp, u.hp / def.hp > 0.4 ? '#8dff9d' : '#ff6b6b', 3);
+        var full = D.unitOf(st.players[u.o], u.k).hp;       // upgrades can raise it
+        if (u.bn > 0) { ctx.fillStyle = 'rgba(255,150,50,' + (0.5 + 0.3 * Math.sin(time * 20 + u.id)) + ')'; ctx.beginPath(); ctx.arc(x, y - vr * 0.4, vr * 0.5, 0, TAU); ctx.fill(); }
+        if (u.sl > 0) { ctx.strokeStyle = 'rgba(120,200,255,0.8)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, vr + 3, 0, TAU); ctx.stroke(); }
+        if (u.hp < full) hpBar(x, y - vr - 7, Math.max(16, vr * 2), u.hp / full, u.hp / full > 0.4 ? '#8dff9d' : '#ff6b6b', 3);
       }
     }
 

@@ -12,14 +12,14 @@
 
   var PAL = {
     hull: 0x47506a, dark: 0x1d2233, trim: 0xa3aec4, white: 0xe2e8f2, brass: 0xc9a046,
-    tank: 0xb9782b, deck: 0x2a3148, black: 0x0c0f18
+    tank: 0xb9782b, deck: 0x2a3148, black: 0x0c0f18, pad: 0x262a36
   };
   // view teams: 0 = you (azure), 1 = opponent (ember)
   var TEAM = [
     { plate: 0x2e8ee0, plate2: 0x1c5f9e, glow: [0.30, 1.25, 2.9] },
     { plate: 0xe0532a, plate2: 0x9a3418, glow: [3.0, 0.72, 0.26] }
   ];
-  var GLOW = { hot: [3.2, 1.35, 0.3], heal: [0.35, 2.8, 1.15], white: [2.3, 2.5, 2.8], gold: [3.0, 1.9, 0.45], dim: [0.30, 0.15, 0.85] };
+  var GLOW = { hot: [3.2, 1.35, 0.3], heal: [0.35, 2.8, 1.15], white: [2.3, 2.5, 2.8], gold: [3.0, 1.9, 0.45], dim: [0.62, 0.34, 1.7], spore: [2.6, 1.9, 0.5] };
   M.TEAM = TEAM; M.GLOW = GLOW; M.PAL = PAL;
 
   var tmpColor = new T.Color();
@@ -424,6 +424,32 @@
     b.ball(3, -8, 26, 0, { g: 'team', detail: 0 });
   };
 
+  // the forward turret's bastion: a hexagonal plinth on the end of the spine wall
+  STRUCTS.frontBase = function (b) {
+    b.cyl(38, 43, 8, 6, 0, 4, 0, { c: 'dark' });
+    b.cyl(30, 36, 14, 6, 0, 15, 0, { c: 'hull' });
+    b.cyl(25, 30, 5, 6, 0, 24.5, 0, { c: 'trim' });
+    b.torus(34.6, 1.2, 0, 9.4, 0, { g: 'team', k: 0.7, seg: 6, tube: 4, ry: Math.PI / 6 });
+    b.torus(27.6, 0.9, 0, 27.2, 0, { g: 'team', k: 0.5, seg: 6, tube: 4, ry: Math.PI / 6 });
+    for (var i = 0; i < 6; i++) {
+      var a = i * Math.PI / 3 + Math.PI / 6, cx = Math.cos(a), cz = Math.sin(a);
+      b.box(10, 22, 9, cx * 35, 11, cz * 35, { c: 'team', ry: -a, rz: 0.16 });
+      b.box(10.6, 3, 9.6, cx * 33.4, 22.4, cz * 33.4, { c: 'team2', ry: -a, rz: 0.16 });
+      b.box(1.2, 12, 3, cx * 40.4, 11, cz * 40.4, { g: 'team', k: 0.55, ry: -a, rz: 0.16 });
+    }
+  };
+  // ...and what is left of it once it has fallen
+  STRUCTS.frontWreck = function (b) {
+    b.cyl(38, 43, 6, 6, 0, 3, 0, { c: 'black' });
+    b.cyl(22, 34, 8, 6, 0, 9, 0, { c: 'dark' });
+    [0.5, 2.2, 3.9, 5.3].forEach(function (a, i) {
+      b.box(10, 12 + i * 4, 9, Math.cos(a) * 30, 8 + i * 2, Math.sin(a) * 30, { c: 'dark', ry: -a, rz: 0.5 + i * 0.2 });
+    });
+    b.box(30, 6, 8, 5, 14.4, -4, { c: 'dark', ry: 0.7, rz: 0.32 });
+    b.cyl(2.6, 2.6, 24, 8, -8, 13, 9, { axis: 'x', c: 'trim', ry: -0.5, rz: 0.2 });
+    b.ball(5, 3, 13, 3, { g: 'hot', k: 0.32, detail: 0 });
+  };
+
   STRUCTS.nexusBase = function (b) {
     b.cyl(84, 92, 9, 6, 0, 4.5, 0, { c: 'dark' });
     b.cyl(68, 76, 9, 6, 0, 13.5, 0, { c: 'hull' });
@@ -464,22 +490,125 @@
     b.ball(7, -20, 15, -14, { g: 'hot', k: 0.3, detail: 0 });
   };
 
-  // scenery
-  STRUCTS.lightPost = function (b) {
-    b.box(5, 3, 5, 0, 1.5, 0, { c: 'dark' });
-    b.cyl(0.9, 1.3, 30, 5, 0, 16, 0, { c: 'hull' });
-    b.box(7, 1.6, 2.6, 2.4, 31, 0, { c: 'trim' });
-    b.box(4, 0.8, 1.8, 3.4, 30, 0, { g: 'white', k: 0.8 });
+  // ---------------------------------------------------------------- base dressing
+  // a build plot: a recessed steel pad with lit corner brackets
+  STRUCTS.plot = function (b) {
+    b.box(63, 1.6, 63, 0, 0.8, 0, { c: 'pad' });
+    b.box(53, 0.5, 53, 0, 1.75, 0, { c: 'black' });
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (q) {
+      b.box(10, 0.7, 1.7, q[0] * 23.6, 2.05, q[1] * 28.4, { g: 'team', k: 0.5 });
+      b.box(1.7, 0.7, 10, q[0] * 28.4, 2.05, q[1] * 23.6, { g: 'team', k: 0.5 });
+      b.cyl(1.5, 1.5, 0.5, 6, q[0] * 19, 2.05, q[1] * 19, { c: 'trim' });
+    });
+  };
+  // marker light along the lane edge
+  STRUCTS.pylon = function (b) {
+    b.cyl(5, 6.6, 4, 6, 0, 2, 0, { c: 'dark' });
+    b.cyl(1.5, 2.3, 24, 6, 0, 16, 0, { c: 'hull' });
+    b.box(4.6, 3, 4.6, 0, 29.5, 0, { c: 'trim' });
+    b.octa(3.3, 0, 36, 0, { g: 'team', sy: 1.5, k: 0.85 });
+  };
+  // the tall pylons either side of a base entrance
+  STRUCTS.gate = function (b) {
+    b.cyl(17, 20, 7, 6, 0, 3.5, 0, { c: 'dark' });
+    b.box(15, 44, 15, 0, 29, 0, { c: 'hull' });
+    b.box(16.4, 9, 16.4, 0, 40, 0, { c: 'team' });
+    b.box(16.4, 2.4, 16.4, 0, 19, 0, { c: 'trim' });
+    b.box(10.4, 30, 10.4, 0, 66, 0, { c: 'trim' });
+    b.box(11.6, 5, 11.6, 0, 76, 0, { c: 'team2' });
+    b.box(1.4, 28, 5, 7.9, 30, 0, { g: 'team', k: 0.7 });
+    b.box(1.4, 28, 5, -7.9, 30, 0, { g: 'team', k: 0.45 });
+    b.octa(6.4, 0, 92, 0, { g: 'team', sy: 1.7 });
+    b.torus(9, 0.8, 0, 84, 0, { g: 'team', k: 0.6, seg: 6, tube: 4 });
+  };
+  // perimeter wall, 100 long (along X), lit strip on the +Z face
+  STRUCTS.wall = function (b) {
+    b.box(100, 5, 13, 0, 2.5, 0, { c: 'dark' });
+    b.box(100, 18, 9, 0, 13, 0, { c: 'hull' });
+    b.box(100, 3, 11, 0, 23.5, 0, { c: 'team' });
+    [-37.5, -12.5, 12.5, 37.5].forEach(function (x) {
+      b.box(11, 4.4, 11.6, x, 27.2, 0, { c: 'team2' });
+      b.box(3, 14, 1.2, x, 12, 5, { c: 'dark' });
+    });
+    b.box(64, 1.4, 0.9, 0, 17.6, 4.9, { g: 'team', k: 0.45 });
+  };
+  STRUCTS.tower = function (b) {
+    b.cyl(13, 15, 6, 6, 0, 3, 0, { c: 'dark' });
+    b.cyl(10, 11.5, 34, 6, 0, 23, 0, { c: 'hull' });
+    b.cyl(13, 11, 6, 6, 0, 43, 0, { c: 'team' });
+    b.cyl(12.4, 12.4, 2, 6, 0, 47, 0, { c: 'trim' });
+    b.cyl(0.5, 0.5, 16, 4, 4, 56, -3, { c: 'trim' });
+    b.ball(2.2, 4, 64.6, -3, { g: 'team', detail: 0 });
+    b.torus(11.7, 0.8, 0, 38, 0, { g: 'team', k: 0.55, seg: 6, tube: 4 });
+  };
+  // neutral obelisk on the halfway line
+  STRUCTS.beacon = function (b) {
+    b.cyl(9, 11, 5, 6, 0, 2.5, 0, { c: 'dark' });
+    b.cyl(4, 7, 34, 4, 0, 22, 0, { c: 'trim', ry: Math.PI / 4 });
+    b.cyl(5.4, 5.4, 2, 4, 0, 40, 0, { c: 'hull', ry: Math.PI / 4 });
+    b.octa(4.6, 0, 50, 0, { g: 'white', sy: 1.6, k: 0.8 });
+  };
+  // supply yard: crates and a fuel tank
+  STRUCTS.depot = function (b) {
+    b.box(26, 13, 13, 0, 6.5, 0, { c: 'team2' });
+    b.box(26.4, 1.4, 13.4, 0, 9, 0, { c: 'trim' });
+    b.box(22, 12, 12, 3, 19, 1, { c: 'hull' });
+    b.box(13, 13, 24, -24, 6.5, 6, { c: 'hull' });
+    b.box(13.4, 1.4, 24.4, -24, 4, 6, { c: 'team' });
+    b.cyl(8, 8, 24, 10, 26, 8, -8, { axis: 'z', c: 'tank' });
+    b.cyl(8.4, 8.4, 2, 10, 26, 8, -1, { axis: 'z', c: 'dark' });
+    b.cyl(8.4, 8.4, 2, 10, 26, 8, -15, { axis: 'z', c: 'dark' });
+    b.box(1, 5, 5, 13.4, 7, 0, { g: 'team', k: 0.5 });
+  };
+  // comms mast with a dish
+  STRUCTS.mast = function (b) {
+    b.cyl(9, 11, 5, 6, 0, 2.5, 0, { c: 'dark' });
+    b.box(9, 12, 9, 0, 10, 0, { c: 'hull' });
+    b.cyl(1.1, 2, 70, 5, 0, 50, 0, { c: 'trim' });
+    b.box(16, 1, 1, 0, 60, 0, { c: 'trim' });
+    b.box(11, 1, 1, 0, 72, 0, { c: 'trim' });
+    b.cyl(9, 1.6, 5, 10, 6.5, 40, 0, { axis: 'x', c: 'white', rz: 0.5 });
+    b.cyl(0.5, 0.5, 6, 4, 9.6, 42, 0, { axis: 'x', c: 'dark', rz: 0.5 });
+    b.ball(2, 0, 86.6, 0, { g: 'team', detail: 0 });
+    b.box(1, 4, 4, 4.8, 11, 0, { g: 'team', k: 0.6 });
+  };
+
+  // ---------------------------------------------------------------------- nature
+  STRUCTS.pine = function (b) {            // teal conifer
+    b.cyl(2, 3, 14, 5, 0, 7, 0, { c: 0x4a3a31 });
+    b.cyl(0, 16, 24, 6, 0, 23, 0, { c: 0x2c6654 });
+    b.cyl(0, 12.6, 21, 6, 0, 36, 0, { c: 0x34765f, ry: 0.5 });
+    b.cyl(0, 8.6, 18, 6, 0, 48, 0, { c: 0x40886a });
+  };
+  STRUCTS.bulb = function (b) {            // orchid-canopy tree with glowing seed pods
+    b.cyl(1.9, 3.3, 30, 5, 0, 15, 0, { c: 0xcdbba8 });
+    b.cyl(1.2, 1.6, 14, 4, 7, 26, 4, { c: 0xcdbba8, rz: -0.7 });
+    b.ball(15.5, 0, 42, 0, { c: 0xa55bc7, detail: 0, sy: 0.72 });
+    b.ball(10.5, 12, 33, 6, { c: 0x8f4bb4, detail: 0, sy: 0.72 });
+    b.ball(9, -10, 36, -8, { c: 0xba74d6, detail: 0, sy: 0.72 });
+    b.ball(1.7, 13, 26, 10, { g: 'spore', detail: 0 });
+    b.ball(1.5, -11, 29, -3, { g: 'spore', detail: 0 });
+    b.ball(1.4, 3, 30, -12, { g: 'spore', detail: 0, k: 0.8 });
+  };
+  STRUCTS.tuft = function (b) {            // scrub
+    b.cyl(0, 4.4, 9, 5, 0, 4.5, 0, { c: 0x4f8a57 });
+    b.cyl(0, 3.4, 7, 5, 4.4, 3.5, 2, { c: 0x3f7650, rz: -0.3 });
+    b.cyl(0, 3.2, 6.4, 5, -3.6, 3.2, -2.6, { c: 0x5c9a58, rz: 0.3 });
   };
   STRUCTS.crystal = function (b) {
-    b.octa(10, 0, 14, 0, { g: 'dim', sy: 2.3, k: 1.2 });
-    b.octa(6, 9, 8, 4, { g: 'dim', sy: 2, k: 0.9, rz: -0.5 });
-    b.octa(5, -8, 7, -3, { g: 'dim', sy: 2.2, k: 0.8, rz: 0.45, rx: 0.3 });
+    b.octa(10, 0, 14, 0, { g: 'dim', sy: 2.3, k: 1.0 });
+    b.octa(6, 9, 8, 4, { g: 'dim', sy: 2, k: 0.8, rz: -0.5 });
+    b.octa(5, -8, 7, -3, { g: 'dim', sy: 2.2, k: 0.7, rz: 0.45, rx: 0.3 });
+    b.add(new T.DodecahedronGeometry(9, 0), 2, 1, -1, { c: 0x5d5560, sy: 0.5 });
   };
   STRUCTS.rock = function (b) {
-    b.ball(20, 0, 6, 0, { c: 0x232a3d, detail: 0, sy: 0.7 });
-    b.ball(12, 16, 3, 8, { c: 0x1d2334, detail: 0, sy: 0.8 });
-    b.ball(9, -14, 2, -10, { c: 0x272e44, detail: 0 });
+    b.add(new T.DodecahedronGeometry(18, 0), 0, 6, 0, { c: 0x857b74, sy: 0.72, ry: 0.4 });
+    b.add(new T.DodecahedronGeometry(11, 0), 15, 3, 8, { c: 0x736a66, sy: 0.8, ry: 1.3 });
+    b.add(new T.DodecahedronGeometry(8, 0), -13, 2, -9, { c: 0x94897f, ry: 2.2 });
+  };
+  STRUCTS.boulder = function (b) {
+    b.add(new T.DodecahedronGeometry(10, 0), 0, 4, 0, { c: 0x7d736d, sy: 0.75, ry: 0.9 });
+    b.add(new T.DodecahedronGeometry(5, 0), 8, 1.6, 4, { c: 0x8f857c, sy: 0.8 });
   };
 
   // unit display tuning

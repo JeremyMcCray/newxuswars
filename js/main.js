@@ -31,7 +31,7 @@
 
   function enterGame(foeName) {
     mode = 'game'; ended = false; endPending = false; wantRematch = false; peerRematch = false; peerGone = false;
-    document.body.classList.remove('in-menu'); document.body.classList.add('in-game');
+    document.body.classList.remove('in-menu', 'ended'); document.body.classList.add('in-game');
     $('hud').hidden = false; $('end').hidden = true;
     renderer.setMode('game');
     renderer.resize();
@@ -57,7 +57,7 @@
     closeTransport();
     mode = 'menu'; online = false;
     UI.end();
-    document.body.classList.add('in-menu'); document.body.classList.remove('in-game');
+    document.body.classList.add('in-menu'); document.body.classList.remove('in-game', 'ended');
     $('hud').hidden = true; $('end').hidden = true;
     showPane('paneMain');
     renderer.resize();
@@ -168,6 +168,7 @@
   // ---------------------------------------------------------- end screen
   function showEnd(reason) {
     ended = true;
+    document.body.classList.add('ended');
     var st = session.state, me = session.me, w = st.winner;
     var won = reason === 'forfeit' ? true : w === me;
     var draw = reason !== 'forfeit' && w === 2;
@@ -178,13 +179,22 @@
       : draw ? 'Both Nexuses fell in the same instant.'
       : won ? 'You destroyed the enemy Nexus in ' + D.fmtTime(st.tick) + '.'
       : 'Your Nexus was destroyed after ' + D.fmtTime(st.tick) + '.';
+    $('endKicker').textContent = reason === 'forfeit' ? 'Match over' : (st.tick >= D.OVERTIME.startTick ? 'Decided in overtime' : 'Match over');
     var a = st.players[me], b = st.players[1 - me];
     var rows = [['Units sent', a.spawned, b.spawned], ['Units destroyed', a.kills, b.kills],
-      ['Minerals earned', Math.floor(a.earned), Math.floor(b.earned)], ['Final income', '+' + a.income, '+' + b.income],
-      ['Research', 'W' + a.w + ' P' + a.a + ' T' + a.tier, 'W' + b.w + ' P' + b.a + ' T' + b.tier]];
-    var h = '<thead><tr><th></th><th class="me">You</th><th class="foe">' + (online ? 'Opponent' : 'Computer') + '</th></tr></thead><tbody>';
-    rows.forEach(function (r) { h += '<tr><td>' + r[0] + '</td><td>' + r[1] + '</td><td>' + r[2] + '</td></tr>'; });
-    $('endStats').innerHTML = h + '</tbody>';
+      ['Minerals earned', Math.floor(a.earned), Math.floor(b.earned)], ['Income', a.income, b.income, '+'],
+      ['Research', a.w + a.a + a.tier - 1, b.w + b.a + b.tier - 1, '', 'W' + a.w + ' P' + a.a + ' T' + a.tier, 'W' + b.w + ' P' + b.a + ' T' + b.tier]];
+    // each line is a small tug of war: your bar grows left from the label, theirs grows right
+    var h = '<div class="stat-head"><span class="me">You</span><span></span><span class="foe">' + (online ? 'Opponent' : 'Computer') + '</span></div>';
+    rows.forEach(function (r) {
+      var top = Math.max(1, r[1], r[2]), pre = r[3] || '';
+      h += '<div class="stat">' +
+        '<span class="val me' + (r[1] >= r[2] ? ' best' : '') + '"><span class="bar"><i style="--v:' + (r[1] / top).toFixed(3) + '"></i></span><b>' + (r[4] || pre + r[1]) + '</b></span>' +
+        '<span class="lbl">' + r[0] + '</span>' +
+        '<span class="val foe' + (r[2] >= r[1] ? ' best' : '') + '"><b>' + (r[5] || pre + r[2]) + '</b><span class="bar"><i style="--v:' + (r[2] / top).toFixed(3) + '"></i></span></span>' +
+        '</div>';
+    });
+    $('endStats').innerHTML = h;
     $('end').hidden = false;
     refreshEnd();
     SFX.play(draw ? 'start' : (won ? 'win' : 'lose'));
@@ -226,8 +236,9 @@
       if (!ended && !endPending && session.state.winner >= 0) {
         // let the Nexus explosion play before the result covers it
         endPending = true;
+        document.body.classList.add('ended');          // the controls step aside while the camera follows the blast
         var finished = session;
-        setTimeout(function () { endPending = false; if (!ended && mode === 'game' && session === finished) showEnd('nexus'); }, 1100);
+        setTimeout(function () { endPending = false; if (!ended && mode === 'game' && session === finished) showEnd('nexus'); }, R.is3d ? 2600 : 1100);
       }
     } else if (session.state.winner >= 0) {
       startDemo();
@@ -270,7 +281,7 @@
     maybeRematch();
   });
 
-  window.addEventListener('resize', function () { renderer.resize(); });
+  window.addEventListener('resize', function () { renderer.resize(); UI.layout(); });
   if (root.ResizeObserver) new ResizeObserver(function () { renderer.resize(); }).observe(canvas);
   window.addEventListener('beforeunload', function () { if (transport && transport.isOpen) { try { transport.send({ k: 'bye' }); } catch (e) { /* ignore */ } } });
 

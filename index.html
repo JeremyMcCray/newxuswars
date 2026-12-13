@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Nexus Clash</title>
 <meta name="description" content="A 1v1 online lane war in the browser. You place the buildings, the armies fight on their own.">
-<meta name="theme-color" content="#1f2740">
+<meta name="theme-color" content="#0d0e1a">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23141b30'/%3E%3Cpath d='M16 4l10.4 6v12L16 28 5.6 22V10z' fill='none' stroke='%234cc2ff' stroke-width='2.5'/%3E%3Cpath d='M16 10.5l4.8 2.75v5.5L16 21.5l-4.8-2.75v-5.5z' fill='%23ff7448'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="css/style.css">
 </head>
@@ -13,73 +13,94 @@
 
 <canvas id="field" aria-label="Battlefield"></canvas>
 
+<svg width="0" height="0" aria-hidden="true" style="position:absolute">
+  <symbol id="i-sound" viewBox="0 0 24 24"><path d="M4 9.5h3.2L12 5.6v12.8l-4.8-3.9H4z" fill="currentColor"/><path class="waves" d="M15.2 8.8a4.6 4.6 0 0 1 0 6.4M17.7 6.3a8.1 8.1 0 0 1 0 11.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/><path class="cross" d="M15.6 9.4l5 5.2m0-5.2l-5 5.2" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></symbol>
+  <symbol id="i-exit" viewBox="0 0 24 24"><path d="M10 4.5H6.2A1.7 1.7 0 0 0 4.5 6.2v11.6a1.7 1.7 0 0 0 1.7 1.7H10M14.5 8l4 4-4 4M18.5 12H9.5" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-hex" viewBox="0 0 32 32"><path d="M16 3l11.3 6.5v13L16 29 4.7 22.5v-13z" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linejoin="round"/><path class="core" d="M16 10.2l5 2.9v5.8l-5 2.9-5-2.9v-5.8z"/></symbol>
+</svg>
+
 <!-- ============================== menu ============================== -->
 <main id="menu">
   <div class="menu-col">
-    <h1 class="title">Nexus<br>Clash</h1>
-    <p class="lede">A one-lane war for two players. You place the buildings; the armies march and fight on their own. Break the other Nexus to win.</p>
+    <header class="brand">
+      <p class="kicker">A two-lane war for two players</p>
+      <h1 class="title"><span>Nexus</span><span>Clash</span></h1>
+    </header>
+    <p class="lede">You place the buildings; the armies march and fight on their own. Break the other Nexus to win.</p>
 
-    <section id="paneMain" class="pane">
-      <button id="btnHost" class="btn btn-primary" type="button">Host a match</button>
-      <form id="joinForm" class="join" autocomplete="off">
-        <label class="sr" for="joinCode">Room code</label>
-        <input id="joinCode" name="code" type="text" maxlength="8" placeholder="Room code" spellcheck="false">
-        <button class="btn" type="submit">Join</button>
-      </form>
-      <div class="practice">
-        <button id="btnPractice" class="btn" type="button">Practice against the computer</button>
-        <div class="seg" id="levelSeg" role="radiogroup" aria-label="Computer difficulty">
-          <button type="button" role="radio" aria-checked="false" data-level="easy">Easy</button>
-          <button type="button" role="radio" aria-checked="true" data-level="normal">Normal</button>
-          <button type="button" role="radio" aria-checked="false" data-level="hard">Hard</button>
+    <div class="console">
+      <section id="paneMain" class="pane">
+        <p class="eyebrow">Online, one against one</p>
+        <button id="btnHost" class="btn btn-primary btn-go" type="button">Host a match</button>
+        <form id="joinForm" class="join" autocomplete="off">
+          <label class="sr" for="joinCode">Room code</label>
+          <input id="joinCode" name="code" type="text" maxlength="8" placeholder="Room code" spellcheck="false">
+          <button class="btn" type="submit">Join</button>
+        </form>
+        <p class="eyebrow eyebrow-gap">Solo</p>
+        <div class="practice">
+          <button id="btnPractice" class="btn btn-go" type="button">Practice against the computer</button>
+          <div class="seg" id="levelSeg" role="radiogroup" aria-label="Computer difficulty">
+            <button type="button" role="radio" aria-checked="false" data-level="easy">Easy</button>
+            <button type="button" role="radio" aria-checked="true" data-level="normal">Normal</button>
+            <button type="button" role="radio" aria-checked="false" data-level="hard">Hard</button>
+          </div>
         </div>
-      </div>
-      <p id="menuError" class="error" role="alert" hidden></p>
-    </section>
+        <p id="menuError" class="error" role="alert" hidden></p>
+      </section>
 
-    <section id="paneHost" class="pane" hidden>
-      <p class="pane-label" id="hostStatus">Opening a room…</p>
-      <div class="code" id="hostCode" aria-live="polite">·····</div>
-      <div class="share">
-        <input id="hostLink" type="text" readonly aria-label="Invite link">
-        <button id="btnCopy" class="btn" type="button">Copy invite link</button>
-      </div>
-      <p class="hint">Send the link or the code to your opponent. The match starts as soon as they join. Keep this tab open.</p>
-      <button id="btnCancelHost" class="btn btn-quiet" type="button">Cancel</button>
-    </section>
+      <section id="paneHost" class="pane" hidden>
+        <p class="pane-label" id="hostStatus">Opening a room…</p>
+        <div class="code" id="hostCode" aria-live="polite">·····</div>
+        <div class="share">
+          <input id="hostLink" type="text" readonly aria-label="Invite link">
+          <button id="btnCopy" class="btn" type="button">Copy invite link</button>
+        </div>
+        <p class="hint">Send the link or the code to your opponent. The match starts as soon as they join. Keep this tab open.</p>
+        <button id="btnCancelHost" class="btn btn-quiet" type="button">Cancel</button>
+      </section>
 
-    <section id="paneJoin" class="pane" hidden>
-      <p class="pane-label" id="joinStatus">Connecting…</p>
-      <button id="btnCancelJoin" class="btn btn-quiet" type="button">Cancel</button>
-    </section>
+      <section id="paneJoin" class="pane" hidden>
+        <p class="pane-label" id="joinStatus">Connecting…</p>
+        <button id="btnCancelJoin" class="btn btn-quiet" type="button">Cancel</button>
+      </section>
+    </div>
 
     <div class="menu-foot">
       <button id="btnHow" class="textlink" type="button">How to play</button>
       <button id="btnMuteMenu" class="textlink" type="button">Sound on</button>
     </div>
   </div>
+  <p class="live" aria-hidden="true"><i></i>Live battle: computer against computer</p>
 </main>
 
 <!-- =============================== HUD ============================== -->
 <div id="hud" hidden>
   <header id="topbar">
-    <div class="side side-me">
-      <div class="who"><span class="name">You</span><span class="inc" id="incMe" title="Your income per 10 seconds">+20</span></div>
-      <div class="hp"><div class="hp-fill" id="hpMe"></div><span class="hp-num" id="hpMeNum">5000</span></div>
-    </div>
-    <div class="clock">
-      <div class="time" id="clock">0:00</div>
-      <div class="cycle" title="Time until the next income payment"><div class="cycle-fill" id="cycleFill"></div></div>
-      <div class="phase" id="phase">Income in 10 s</div>
-    </div>
-    <div class="side side-foe">
-      <div class="who"><span class="inc" id="incFoe" title="Opponent's income per 10 seconds">+20</span><span class="tech" id="techFoe"></span><span class="name" id="nameFoe">Opponent</span></div>
-      <div class="hp"><div class="hp-fill" id="hpFoe"></div><span class="hp-num" id="hpFoeNum">5000</span></div>
+    <div class="vs">
+      <div class="side side-me">
+        <div class="hp"><div class="hp-ghost" id="hpMeGhost"></div><div class="hp-fill" id="hpMe"></div><span class="hp-num" id="hpMeNum">5000</span></div>
+        <div class="who"><span class="name">You</span><span class="inc" id="incMe" title="Your income per 10 seconds">+20</span></div>
+      </div>
+      <div class="clock" id="clockBox">
+        <div class="clock-in">
+          <div class="time" id="clock">0:00</div>
+          <div class="phase" id="phase">Income in 10 s</div>
+        </div>
+      </div>
+      <div class="side side-foe">
+        <div class="hp"><div class="hp-ghost" id="hpFoeGhost"></div><div class="hp-fill" id="hpFoe"></div><span class="hp-num" id="hpFoeNum">5000</span></div>
+        <div class="who"><span class="tech" id="techFoe"></span><span class="inc" id="incFoe" title="Opponent's income per 10 seconds">+20</span><span class="name" id="nameFoe">Opponent</span></div>
+      </div>
+      <div class="fronts">
+        <div class="front" id="front0" title="Top lane: where the two armies are meeting right now"><i class="front-me"></i><i class="front-foe"></i><b class="front-pin"></b></div>
+        <div class="front" id="front1" title="Bottom lane: where the two armies are meeting right now"><i class="front-me"></i><i class="front-foe"></i><b class="front-pin"></b></div>
+      </div>
     </div>
     <div class="tools">
       <button id="btnSpeed" class="tool" type="button" title="Game speed (practice only)" hidden>1×</button>
-      <button id="btnMute" class="tool" type="button" title="Sound (M)">Sound on</button>
-      <button id="btnLeave" class="tool" type="button">Leave</button>
+      <button id="btnMute" class="tool tool-icon" type="button" title="Sound (M)" aria-label="Sound on"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-sound"/></svg></button>
+      <button id="btnLeave" class="tool tool-icon" type="button" title="Leave the match" aria-label="Leave"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#i-exit"/></svg><span id="leaveText"></span></button>
     </div>
   </header>
 
@@ -91,13 +112,26 @@
   </div>
 
   <footer id="panel">
-    <div class="res">
+    <section class="isle res">
       <div class="minerals" title="Minerals"><i class="gem"></i><span id="minerals">150</span></div>
-      <div class="res-line"><span id="incomeLine">+20 every 10 s</span></div>
-      <div class="res-line"><span>Supply</span> <b id="supply">0 / 70</b></div>
-    </div>
-    <div class="cards" id="unitCards"></div>
-    <div class="cards cards-side" id="sideCards"></div>
+      <div class="res-line res-income" title="Income is paid every 10 seconds">
+        <b id="incomeLine">+20</b>
+        <div class="cycle"><div class="cycle-fill" id="cycleFill"></div></div>
+        <span id="cycleLeft">10 s</span>
+      </div>
+      <div class="res-line res-supply" title="Supply: every production building uses some, up to the cap">
+        <span>Supply</span>
+        <div class="meter"><div class="meter-fill" id="supplyFill"></div></div>
+        <b id="supply">0 / 70</b>
+      </div>
+    </section>
+    <section class="isle isle-units">
+      <div class="tiers" id="tiers" aria-hidden="true"><span>I</span><span>II</span><span>III</span></div>
+      <div class="cards" id="unitCards"></div>
+    </section>
+    <section class="isle isle-side">
+      <div class="cards cards-side" id="sideCards"></div>
+    </section>
   </footer>
   <div id="tip" hidden></div>
 </div>
@@ -105,9 +139,10 @@
 <!-- ============================ end screen ========================== -->
 <div id="end" hidden>
   <div class="end-box" role="dialog" aria-labelledby="endTitle">
+    <p class="end-kicker" id="endKicker"></p>
     <h2 id="endTitle">Victory</h2>
     <p id="endReason"></p>
-    <table id="endStats"></table>
+    <div id="endStats"></div>
     <p id="endNote" class="hint"></p>
     <div class="end-actions">
       <button id="btnAgain" class="btn btn-primary" type="button">Play again</button>
@@ -125,7 +160,7 @@
   <div class="how-body">
     <section>
       <h3>The idea</h3>
-      <p>You never control a unit. You spend minerals on buildings, each building sends out a free wave of its unit on a timer, and the waves walk down the lane and fight whatever they meet. The first player to destroy the other Nexus wins.</p>
+      <p>You never control a unit. You spend minerals on buildings, each building sends out a free wave of its unit on a timer, and the waves walk down their lane and fight whatever they meet. There are two lanes with a channel between them: buildings in the upper block of your base feed the top lane, buildings in the lower block feed the bottom lane, and units only fight what is in their own lane until they are inside a base. The first player to destroy the other Nexus wins. The two lines under the health bars show where the armies are meeting in each lane right now.</p>
     </section>
     <section>
       <h3>Money</h3>
@@ -133,7 +168,7 @@
     </section>
     <section>
       <h3>Waves</h3>
-      <p>All buildings of the same type fire together: 20-second units on every 20-second mark, 30 on 30, 40 on 40. Units leave from their own building, so buildings near the front arrive first. Put fighters that should take the hits in the front columns and fragile shooters behind them.</p>
+      <p>All buildings of the same type fire together: 20-second units on every 20-second mark, 30 on 30, 40 on 40. Units leave from their own building, so buildings near the front arrive first. Put fighters that should take the hits in the front columns and fragile shooters behind them. The thin bar along the bottom of a card counts down to that unit's next wave.</p>
     </section>
     <section>
       <h3>Counters</h3>
@@ -141,7 +176,11 @@
     </section>
     <section>
       <h3>Base and research</h3>
-      <p>Two turret pads sit in front of your base. Weapons and Plating research make all your units stronger and add no income, so they matter most once you reach the supply cap of 70. Tech tier unlocks the second and third rows of units.</p>
+      <p>Two turret pads sit in front of your base, one at the mouth of each lane, and a turret only covers its own lane. Ahead of them, on the end of the wall between the lanes, stands your forward turret: it comes with the base, covers both lanes, and cannot be rebuilt once it is destroyed. Weapons and Plating research make all your units stronger and add no income, so they matter most once you reach the supply cap of 70. Tech tier unlocks the second and third rows of units.</p>
+    </section>
+    <section>
+      <h3>Unit upgrades</h3>
+      <p>Every unit type has two upgrade paths of two steps each, and you may follow only one of them: Troopers become long-range Marksmen or tough, fast Assault squads, Lancers learn to breach turrets or to shoot down flyers, and so on. A step is bought once and improves every unit of that type you own, including the ones already in the field. Click one of your production buildings to see its paths and buy the next step; hover a unit card to read all four steps first. The four small marks on a card show how far each path has gone. Your opponent is told what you buy, and hovering their buildings shows their upgrades.</p>
     </section>
     <section>
       <h3>Orbital strike</h3>
@@ -149,14 +188,14 @@
     </section>
     <section>
       <h3>Overtime</h3>
-      <p>From 12:00 on, units deal steadily more damage to turrets and the Nexus, so no match can stall forever.</p>
+      <p>The match runs from afternoon into night. From 12:00 on, when the sun is gone, units deal steadily more damage to turrets and the Nexus, so no match can stall forever.</p>
     </section>
     <section>
       <h3>Controls</h3>
       <ul class="keys">
         <li><kbd>Q</kbd> <kbd>W</kbd> <kbd>E</kbd> <kbd>R</kbd>, <kbd>A</kbd> to <kbd>G</kbd>, <kbd>Z</kbd> <kbd>X</kbd> <kbd>C</kbd> pick a unit building, then click a plot. Keep clicking to place more.</li>
         <li><kbd>T</kbd> Reactor, <kbd>Y</kbd> Turret, <kbd>N</kbd> Orbital strike, <kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> research.</li>
-        <li>Click one of your buildings to select it. <kbd>U</kbd> upgrades, <kbd>Delete</kbd> sells.</li>
+        <li>Click one of your buildings to select it. <kbd>U</kbd> upgrades, <kbd>Delete</kbd> sells. On a unit building, <kbd>U</kbd> buys the next step of the left upgrade path and <kbd>I</kbd> the right.</li>
         <li><kbd>Esc</kbd> or right-click cancels. Scroll to zoom in on the fight, drag or use the arrow keys to pan, <kbd>Space</kbd> resets the view.</li>
       </ul>
     </section>

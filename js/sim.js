@@ -8,26 +8,40 @@
   'use strict';
 
   var D = root.NXData || require('./data.js');
-  var U = D.UNITS;
+  var U = D.UNITS;          // plain units: use for what upgrades never change (size, class, cost, wave timer)
+  var VAR = D.VARIANTS;     // units with a player's upgrades applied: use for combat stats
   var S = {};
 
   var W = D.WORLD_W, H = D.WORLD_H;
   var CELL = 64;
   var GC = Math.ceil(W / CELL) + 1;
   var GR = Math.ceil(H / CELL) + 1;
-  var STRUCT_ID_MAX = 6;       // ids 1..6 are structures, units start at 100
+  var STRUCT_ID_MAX = 8;       // ids 1..8 are structures, units start at 100
+  // The divider between the two lanes. Anything alongside it (x between DIV0 and DIV1)
+  // can only fight what is on its own side of the centre line.
+  var MID = D.MID_Y, DIV0 = D.DIVIDER.x0, DIV1 = W - D.DIVIDER.x0;
 
   // scratch buffers (not part of the state)
   var cells = [];
   for (var ci = 0; ci < GC * GR; ci++) cells.push([]);
   var byId = new Map();
   var unitCount = [0, 0];
+  var cur = [{}, {}];       // cur[owner][unit key]: that player's upgraded unit, refreshed every step
+  function refreshDefs(st) {
+    for (var o = 0; o < 2; o++) {
+      var up = st.players[o].up;
+      for (var i = 0; i < D.UNIT_KEYS.length; i++) cur[o][D.UNIT_KEYS[i]] = VAR[D.UNIT_KEYS[i]][up[i]];
+    }
+  }
 
   // ------------------------------------------------------------------ state
   function mkPlayer() {
     var grid = [];
     for (var i = 0; i < D.GRID_CELLS; i++) grid.push(null);
+    var up = [];
+    for (i = 0; i < D.UNIT_KEYS.length; i++) up.push(0);
     return {
+      up: up,                 // upgrade code per unit type, see D.upCode
       minerals: D.START_MINERALS, income: D.BASE_INCOME, supply: 0,
       tier: 1, w: 0, a: 0, nukes: D.NUKE.count, grid: grid,
       kills: 0, lost: 0, earned: D.START_MINERALS, spent: 0, spawned: 0
@@ -55,11 +69,20 @@
         });
       }
     }
+    // the forward turrets: standing from the first tick, and never rebuilt
+    var F = D.TURRET.front;
+    for (o = 0; o < 2; o++) {
+      st.structs.push({
+        id: 7 + o, o: o, kind: 'turret', front: 1, x: D.mirrorX(o, F.x), y: F.y,
+        r: F.r, hp: F.hp, maxHp: F.hp, lvl: 1, build: 0, cd: 0
+      });
+    }
     return st;
   };
 
   S.nexusOf = function (st, o) { return st.structs[o]; };
   S.turretOf = function (st, o, pad) { return st.structs[2 + o * 2 + pad]; };
+  S.frontOf = function (st, o) { return st.structs[6 + o]; };
 
   function rnd(st) {
     st.rng = (st.rng + 0x6D2B79F5) | 0;
@@ -84,6 +107,11 @@
     p.income = inc;
     p.supply = sup;
   }
+
+  S.owns = function (p, key) {
+    for (var i = 0; i < p.grid.length; i++) if (p.grid[i] && p.grid[i].u === key) return true;
+    return false;
+  };
 
   S.reactorCount = function (p) {
     var n = 0;
@@ -151,6 +179,17 @@
         if (lvl >= R.costs.length) return 'Fully researched';
         cost = R.costs[lvl];
         if (p.minerals < cost) return 'Not enough minerals';
+        return null;
+      }
+      case 'x': {
+        if (!U.hasOwnProperty(c.u)) return 'Unknown unit';
+        if (c.p !== 0 && c.p !== 1) return 'Bad upgrade path';
+        var code = p.up[U[c.u].index];
+        var have = D.upLevel(code, c.p);
+        if (have >= D.UPGRADES[c.u][c.p].steps.length) return 'That path is complete';
+        if (D.UPGRADE.exclusive && D.upLevel(code, 1 - c.p) > 0) return 'The other path is already chosen';
+        if (!S.owns(p, c.u)) return 'Build a ' + U[c.u].name + ' building first';
+        if (p.minerals < D.upCost(c.u, have)) return 'Not enough minerals';
         return null;
       }
       case 'n': {
@@ -226,6 +265,28 @@
         if (c.k === 't') p.tier++; else p[c.k]++;
         if (ev) ev.push({ e: 'research', o: pi, k: c.k });
         break;
+      case 'x':
+        var ui = U[c.u].index, was = VAR[c.u][p.up[ui]];
+        var step = D.upLevel(p.up[ui], c.p);
+        cost = D.upCost(c.u, step);
+        p.minerals -= cost; p.spent += cost;
+        p.up[ui] += c.p === 0 ? 1 : 3;
+        var gain = VAR[c.u][p.up[ui]].hp - was.hp;
+        if (gain > 0) {                 // units already in the field get the extra health too
+          for (idx = 0; idx < st.units.length; idx++) {
+            var lu = st.units[idx];
+            if (lu.o === pi && lu.k === c.u && lu.hp > 0) lu.hp += gain;
+          }
+        }
+        if (ev) {
+          ev.push({ e: 'unitUp', o: pi, u: c.u, p: c.p, n: step });
+          for (idx = 0; idx < p.grid.length; idx++) {
+            if (!p.grid[idx] || p.grid[idx].u !== c.u) continue;
+            var uc = D.cellCenter(pi, idx % D.GRID.cols, (idx - idx % D.GRID.cols) / D.GRID.cols);
+            ev.push({ e: 'upgrade', o: pi, x: uc.x, y: uc.y });
+          }
+        }
+        break;
       case 'n':
         p.nukes--;
         st.nukes.push({ o: pi, x: c.x, y: c.y, t: D.NUKE.delayTicks });
@@ -249,32 +310,51 @@
 
   function structAlive(s) { return s.lvl > 0 && s.hp > 0; }
 
+  // a hit from a turret carries its level; the forward turret's hits carry level 0
   function weaponOf(k, lvl) {
     if (k === 'nexus') return D.NEXUS;
-    if (k === 'turret') return D.TURRET.levels[lvl - 1];
-    return U[k];
+    if (k === 'turret') return lvl ? D.TURRET.levels[lvl - 1] : D.TURRET.front;
+    return null;
   }
 
   var siege = 1;   // overtime multiplier for the hit being resolved (units vs structures only)
-  // Damage one entity. `wd` is the attacker's weapon definition.
+  // Damage one entity and return the damage done. `wd` is the attacker's weapon definition
+  // (turrets and the Nexus have no bonuses or abilities, so those fields are simply absent).
   function hurt(st, target, isStruct, wd, mult) {
     var raw = wd.dmg, flat, cls, air;
     if (isStruct) { flat = target.kind === 'nexus' ? D.NEXUS.armor : D.TURRET.armor; cls = 'armored'; air = false; }
-    else { var td = U[target.k]; flat = td.armor; cls = td.cls; air = td.air; }
-    if (wd.bonus) {
-      var vs = wd.bonus.vs;
-      if (vs === cls || (vs === 'air' && air) || (vs === 'struct' && isStruct)) raw += wd.bonus.amt;
-    }
-    var v = raw * mult - flat;
+    else { var td = cur[target.o][target.k]; flat = td.armor; cls = td.cls; air = td.air; }
+    if (cls === 'light') { if (wd.vsLight) raw += wd.vsLight; }
+    else if (wd.vsArmored) raw += wd.vsArmored;
+    if (air && wd.vsAir) raw += wd.vsAir;
+    if (isStruct && wd.vsStruct) raw += wd.vsStruct;
+    var v = wd.pierce ? raw * mult : raw * mult - flat;
     if (v < 1) v = 1;
-    if (!isStruct) v *= 1 - D.ARMOR_STEP * st.players[target.o].a;
-    else if (siege > 1) v *= siege;
+    if (!isStruct) {
+      v *= 1 - D.ARMOR_STEP * st.players[target.o].a;
+      if (target.gd > 0) v *= 1 - D.GUARD;
+      if (wd.slowTicks && target.sl < wd.slowTicks) target.sl = wd.slowTicks;
+      if (wd.burnTicks) {
+        target.bn = wd.burnTicks;
+        if (target.bd < wd.burnTick) target.bd = wd.burnTick;
+      }
+    } else if (siege > 1) v *= siege;
     target.hp -= v;
+    return v;
+  }
+
+  // the attacker heals for a share of the damage it just dealt, if it is still alive
+  function leech(h, wd, done) {
+    var a = h.sid ? byId.get(h.sid) : null;
+    if (!a || a.hp <= 0) return;
+    a.hp += done * wd.leech;
+    if (a.hp > wd.hp) a.hp = wd.hp;
   }
 
   function resolveHit(st, h, ev) {
-    var wd = weaponOf(h.k, h.l);
     var isUnitWeapon = h.k !== 'nexus' && h.k !== 'turret';
+    var wd = isUnitWeapon ? cur[h.o][h.k] : weaponOf(h.k, h.l);
+    var done = 0;
     var mult = isUnitWeapon ? 1 + D.WEAPON_STEP * st.players[h.o].w : 1;
     siege = isUnitWeapon ? S.overtimeMult(st.tick) : 1;
     var t = h.tid ? getEnt(st, h.tid) : null;
@@ -282,7 +362,10 @@
     if (t && (t.hp <= 0 || (tIsStruct && t.lvl === 0))) t = null;
 
     if (!wd.splash) {
-      if (t) hurt(st, t, tIsStruct, wd, mult);
+      if (t) {
+        done = hurt(st, t, tIsStruct, wd, mult);
+        if (wd.leech) leech(h, wd, done);
+      }
       return;
     }
     var cx = h.x, cy = h.y;
@@ -300,7 +383,7 @@
           var ed = U[e.k];
           if (ed.air ? !wd.hitsAir : !wd.hitsGround) continue;
           var dx = e.x - cx, dy = e.y - cy, rr = rad + ed.r;
-          if (dx * dx + dy * dy <= rr * rr) hurt(st, e, false, wd, mult);
+          if (dx * dx + dy * dy <= rr * rr) done += hurt(st, e, false, wd, mult);
         }
       }
     }
@@ -309,9 +392,10 @@
         var s = st.structs[i];
         if (s.o === h.o || !structAlive(s)) continue;
         var sx = s.x - cx, sy = s.y - cy, sr = rad + s.r;
-        if (sx * sx + sy * sy <= sr * sr) hurt(st, s, true, wd, mult);
+        if (sx * sx + sy * sy <= sr * sr) done += hurt(st, s, true, wd, mult);
       }
     }
+    if (wd.leech) leech(h, wd, done);
     if (ev) ev.push({ e: 'splash', x: cx, y: cy, r: rad, k: h.k, o: h.o });
   }
 
@@ -321,6 +405,7 @@
     var units = st.units;
     var best = null, bestD = 1e9;
     var minR = def.minRange || 0;
+    var walled = u.x > DIV0 && u.x < DIV1, top = u.y < MID;
     tooClose = false;
     var x0 = Math.max(0, Math.floor((u.x - acq - 24) / CELL)), x1 = Math.min(GC - 1, Math.floor((u.x + acq + 24) / CELL));
     var y0 = Math.max(0, Math.floor((u.y - acq - 24) / CELL)), y1 = Math.min(GR - 1, Math.floor((u.y + acq + 24) / CELL));
@@ -332,6 +417,7 @@
           if (e.o === u.o || e.hp <= 0) continue;
           var ed = U[e.k];
           if (ed.air ? !def.hitsAir : !def.hitsGround) continue;
+          if (walled && (e.y < MID) !== top && e.x > DIV0 && e.x < DIV1) continue;   // other lane
           var dx = e.x - u.x, dy = e.y - u.y;
           var d = Math.sqrt(dx * dx + dy * dy) - ed.r;
           if (d < minR) { tooClose = true; continue; }
@@ -343,6 +429,7 @@
       for (var i = 0; i < st.structs.length; i++) {
         var s = st.structs[i];
         if (s.o === u.o || !structAlive(s)) continue;
+        if (walled && !s.front && (s.y < MID) !== top && s.x > DIV0 && s.x < DIV1) continue;   // the forward turret sits on the divider: either lane can reach it
         var sx = s.x - u.x, sy = s.y - u.y;
         var sd = Math.sqrt(sx * sx + sy * sy) - s.r;
         if (sd < minR) { tooClose = true; continue; }
@@ -363,8 +450,8 @@
         for (var n = 0; n < cell.length; n++) {
           var e = units[cell[n]];
           if (e.o !== u.o || e.hp <= 0 || e.id === u.id) continue;
-          var ed = U[e.k];
-          if (ed.heal || e.hp >= ed.hp) continue;
+          if (U[e.k].heal || e.hp >= cur[e.o][e.k].hp) continue;
+          if (D.split(u.x, u.y, e.x, e.y)) continue;
           var dx = e.x - u.x, dy = e.y - u.y;
           var d = Math.sqrt(dx * dx + dy * dy);
           if (d < bestD || (d === bestD && best && e.id < best.id)) { bestD = d; best = e; }
@@ -372,6 +459,32 @@
       }
     }
     return bestD <= reach ? best : null;
+  }
+
+  // Repair `t` by `amt`, up to its full health. `guard` also shields it for a few ticks.
+  function mend(t, amt, guard) {
+    var full = cur[t.o][t.k].hp;
+    t.hp += amt;
+    if (t.hp > full) t.hp = full;
+    if (guard) t.gd = 10;
+  }
+  // A repair field: the healer's other damaged allies within `rad` of its target.
+  function mendAround(st, u, t, def) {
+    var units = st.units, rad = def.healSplash;
+    var x0 = Math.max(0, Math.floor((t.x - rad) / CELL)), x1 = Math.min(GC - 1, Math.floor((t.x + rad) / CELL));
+    var y0 = Math.max(0, Math.floor((t.y - rad) / CELL)), y1 = Math.min(GR - 1, Math.floor((t.y + rad) / CELL));
+    for (var gy = y0; gy <= y1; gy++) {
+      for (var gx = x0; gx <= x1; gx++) {
+        var cell = cells[gy * GC + gx];
+        for (var n = 0; n < cell.length; n++) {
+          var e = units[cell[n]];
+          if (e.o !== u.o || e.hp <= 0 || e.id === u.id || e.id === t.id || U[e.k].heal) continue;
+          var dx = e.x - t.x, dy = e.y - t.y;
+          if (dx * dx + dy * dy > rad * rad || D.split(t.x, t.y, e.x, e.y)) continue;
+          mend(e, def.healTick * 0.5, def.guard);
+        }
+      }
+    }
   }
 
   function moveToward(u, tx, ty, step) {
@@ -382,15 +495,16 @@
     u.y += dy / d * step;
   }
 
-  function advance(st, u, def) {
+  function advance(st, u, step) {
     var nx = st.structs[1 - u.o];
     var dx = nx.x - u.x;
     var adx = dx < 0 ? -dx : dx;
-    if (adx < 620) { moveToward(u, nx.x, nx.y, def.stepDist); return; }
-    u.x += dx > 0 ? def.stepDist : -def.stepDist;
-    // drift back inside the lane if something shoved the unit out
-    if (u.y < D.LANE_TOP + 30) u.y += 0.5;
-    else if (u.y > D.LANE_BOTTOM - 30) u.y -= 0.5;
+    if (adx < 620) { moveToward(u, nx.x, nx.y, step); return; }
+    u.x += dx > 0 ? step : -step;
+    // drift back inside the unit's lane if something shoved it out
+    var ln = D.LANES[u.y < MID ? 0 : 1];
+    if (u.y < ln.top + 30) u.y += 0.5;
+    else if (u.y > ln.bottom - 30) u.y -= 0.5;
   }
 
   // ------------------------------------------------------------------- step
@@ -400,6 +514,7 @@
     var tick = st.tick;
     var units = st.units;
     var i, j, n, pi, p, u, def, e;
+    refreshDefs(st);
 
     // income
     if (tick % D.CYCLE_TICKS === 0) {
@@ -425,14 +540,14 @@
           continue;
         }
         if (b.u === 'reactor') continue;
-        def = U[b.u];
-        if (tick % def.periodTicks !== 0) continue;
+        if (tick % U[b.u].periodTicks !== 0) continue;
+        def = cur[pi][b.u];
         var col = i % D.GRID.cols, row = (i - col) / D.GRID.cols;
         var cc = D.cellCenter(pi, col, row);
         for (j = 0; j < def.count; j++) {
           if (unitCount[pi] >= D.UNIT_CAP) break;
           var jy = (rnd(st) - 0.5) * 24 + (def.count > 1 ? (j - (def.count - 1) / 2) * 22 : 0);
-          units.push({ id: st.nextId++, o: pi, k: b.u, x: cc.x, y: cc.y + jy, hp: def.hp, cd: 0, tg: 0, hold: 0 });
+          units.push({ id: st.nextId++, o: pi, k: b.u, x: cc.x, y: cc.y + jy, hp: def.hp, cd: 0, tg: 0, hold: 0, sl: 0, bn: 0, bd: 0, gd: 0 });
           unitCount[pi]++; p.spawned++;
         }
         if (ev) ev.push({ e: 'wave', o: pi, i: i });
@@ -459,16 +574,21 @@
     // unit brains
     for (i = 0; i < n; i++) {
       u = units[i];
+      if (u.bn > 0) { u.bn--; u.hp -= u.bd; if (u.bn === 0) u.bd = 0; }     // on fire
       if (u.hp <= 0) continue;
-      def = U[u.k];
+      def = cur[u.o][u.k];
       if (u.cd > 0) u.cd--;
+      if (u.gd > 0) u.gd--;
+      if (def.regenTick && u.hp < def.hp) { u.hp += def.regenTick; if (u.hp > def.hp) u.hp = def.hp; }
+      var step = def.stepDist;
+      if (u.sl > 0) { u.sl--; step *= D.SLOW; }
       var phase = (tick + u.id) % 10;
       var t = null, dx, dy, dist;
 
       if (def.heal) {
         if (u.tg) {
           t = byId.get(u.tg) || null;
-          if (!t || t.hp <= 0 || t.hp >= U[t.k].hp) { t = null; u.tg = 0; }
+          if (!t || t.hp <= 0 || t.hp >= cur[t.o][t.k].hp || D.split(u.x, u.y, t.x, t.y)) { t = null; u.tg = 0; }
         }
         if (!t && phase % 5 === 0) {
           t = nearestDamagedAlly(st, u, def.range + 170);
@@ -479,14 +599,14 @@
           dx = t.x - u.x; dy = t.y - u.y;
           dist = Math.sqrt(dx * dx + dy * dy) - def.r - U[t.k].r;
           if (dist <= def.range) {
-            t.hp += def.healTick;
-            if (t.hp > U[t.k].hp) t.hp = U[t.k].hp;
+            mend(t, def.healTick, def.guard);
+            if (def.healSplash) mendAround(st, u, t, def);
             if (ev && tick % 4 === 0) ev.push({ e: 'heal', x: u.x, y: u.y, tx: t.x, ty: t.y, o: u.o });
           } else if (!u.hold) {
-            moveToward(u, t.x, t.y, def.stepDist);
+            moveToward(u, t.x, t.y, step);
           }
         } else if (!u.hold) {
-          advance(st, u, def);
+          advance(st, u, step);
         }
         continue;
       }
@@ -495,7 +615,7 @@
       if (u.tg) {
         t = getEnt(st, u.tg);
         tStruct = u.tg <= STRUCT_ID_MAX;
-        if (!t || t.hp <= 0 || (tStruct && t.lvl === 0)) { t = null; u.tg = 0; }
+        if (!t || t.hp <= 0 || (tStruct && t.lvl === 0) || (!t.front && D.split(u.x, u.y, t.x, t.y))) { t = null; u.tg = 0; }
       }
       if (!t ? phase % 3 === 0 : phase === 0) {
         var nt = acquire(st, u, def, def.acq, false);
@@ -509,21 +629,21 @@
         }
       }
 
-      if (!t) { if (!u.hold) advance(st, u, def); continue; }
+      if (!t) { if (!u.hold) advance(st, u, step); continue; }
 
       dx = t.x - u.x; dy = t.y - u.y;
       dist = Math.sqrt(dx * dx + dy * dy) - def.r - (tStruct ? t.r : U[t.k].r);
       if (dist > def.range) {
-        if (!u.hold) moveToward(u, t.x, t.y, def.stepDist);
+        if (!u.hold) moveToward(u, t.x, t.y, step);
       } else if (def.minRange && dist < def.minRange - 20) {
         u.tg = 0;                       // target walked inside minimum range: pick another
       } else if (u.cd <= 0) {
         u.cd = def.cdTicks;
         if (def.suicide) {
           u.hp = 0; u.boom = 1;
-          st.hits.push({ t: 0, o: u.o, k: u.k, l: 0, tid: 0, x: u.x, y: u.y });
+          st.hits.push({ t: 0, o: u.o, k: u.k, l: 0, tid: 0, sid: 0, x: u.x, y: u.y });
         } else {
-          st.hits.push({ t: def.delayTicks, o: u.o, k: u.k, l: 0, tid: t.id, x: t.x, y: t.y });
+          st.hits.push({ t: def.delayTicks, o: u.o, k: u.k, l: 0, tid: t.id, sid: u.id, x: t.x, y: t.y });
           if (ev) ev.push({ e: 'shot', id: u.id, k: u.k, o: u.o, x: u.x, y: u.y, tx: t.x, ty: t.y, d: def.delayTicks, air: def.air ? 1 : 0, tair: (!tStruct && U[t.k].air) ? 1 : 0 });
         }
       }
@@ -568,6 +688,12 @@
       }
       if (u.x < 20) u.x = 20; else if (u.x > W - 20) u.x = W - 20;
       if (u.y < D.LANE_TOP) u.y = D.LANE_TOP; else if (u.y > D.LANE_BOTTOM) u.y = D.LANE_BOTTOM;
+      // nothing stands in, or crosses, the divider between the lanes
+      if (u.x > DIV0 && u.x < DIV1) {
+        var hw = D.dividerHalf(u.x);
+        if (u.y < MID) { if (u.y > MID - hw) u.y = MID - hw; }
+        else if (u.y < MID + hw) u.y = MID + hw;
+      }
     }
 
     // structures shoot
@@ -575,18 +701,20 @@
       var s = st.structs[i];
       if (!structAlive(s) || s.build > 0) continue;
       if (s.cd > 0) { s.cd--; continue; }
-      var wd = s.kind === 'nexus' ? D.NEXUS : D.TURRET.levels[s.lvl - 1];
+      var wl = s.front ? 0 : s.lvl;
+      var wd = weaponOf(s.kind, wl);
       var best = null, bestD = 1e9;
       for (j = 0; j < n; j++) {
         e = units[j];
         if (e.o === s.o || e.hp <= 0) continue;
+        if (!s.front && D.split(s.x, s.y, e.x, e.y)) continue;   // a pad turret covers its own lane, the forward turret both
         var ex = e.x - s.x, ey = e.y - s.y;
         var edist = Math.sqrt(ex * ex + ey * ey) - U[e.k].r - s.r;
         if (edist < bestD) { bestD = edist; best = e; }
       }
       if (best && bestD <= wd.range) {
         s.cd = wd.cdTicks;
-        st.hits.push({ t: 2, o: s.o, k: s.kind, l: s.lvl, tid: best.id, x: best.x, y: best.y });
+        st.hits.push({ t: 2, o: s.o, k: s.kind, l: wl, tid: best.id, sid: 0, x: best.x, y: best.y });
         if (ev) ev.push({ e: 'shot', k: s.kind, o: s.o, x: s.x, y: s.y, tx: best.x, ty: best.y, d: 2, air: 0, tair: U[best.k].air ? 1 : 0 });
       }
     }
@@ -636,8 +764,8 @@
     for (i = 2; i < st.structs.length; i++) {
       var tr = st.structs[i];
       if (tr.lvl > 0 && tr.hp <= 0) {
-        tr.lvl = 0; tr.hp = 0; tr.build = 0;
-        if (ev) ev.push({ e: 'turretDown', o: tr.o, x: tr.x, y: tr.y });
+        tr.lvl = 0; tr.hp = 0; tr.build = 0;          // a pad can be built on again; nothing rebuilds a forward turret
+        if (ev) ev.push({ e: 'turretDown', o: tr.o, x: tr.x, y: tr.y, f: tr.front ? 1 : 0 });
       }
     }
 
@@ -663,6 +791,7 @@
       var p = st.players[i];
       h = mixF(h, p.minerals); h = mixF(h, p.income); h = mixF(h, p.supply);
       h = mixF(h, p.tier * 100 + p.w * 10 + p.a); h = mixF(h, p.nukes);
+      for (var k = 0; k < p.up.length; k++) h = mixF(h, p.up[k]);
     }
     for (i = 0; i < st.structs.length; i++) { h = mixF(h, st.structs[i].hp); h = mixF(h, st.structs[i].lvl); }
     for (i = 0; i < st.units.length; i++) {

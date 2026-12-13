@@ -20,26 +20,28 @@
   function dps(a, b) {
     if (a.heal) return 0;
     if (b.air ? !a.hitsAir : !a.hitsGround) return 0;
-    var raw = a.dmg;
-    if (a.bonus && (a.bonus.vs === b.cls || (a.bonus.vs === 'air' && b.air))) raw += a.bonus.amt;
-    var v = Math.max(1, raw - b.armor);
+    var raw = a.dmg + (b.cls === 'light' ? a.vsLight : a.vsArmored) + (b.air ? a.vsAir : 0);
+    var v = Math.max(1, raw - (a.pierce ? 0 : b.armor));
     if (a.suicide) return v * 0.5 * (a.splash ? 1.8 : 1);       // one bang per life
     var mobility = a.range < 40 && !b.air ? 0.8 : 1;              // melee wastes time walking
-    return v / a.cd * (a.splash ? 1.7 : 1) * mobility;
+    return (v / a.cd * (a.splash ? 1.7 : 1) + (a.burn || 0)) * mobility * (a.slowSecs ? 1.15 : 1);
+  }
+  // fighting value per mineral of unit a against unit b (either may be an upgraded variant)
+  function strength(a, b) {
+    var hp = a.hp * (1 + (a.regen || 0) / 40 + (a.leech || 0));
+    return Math.sqrt(dps(a, b) * hp) * a.count / a.period / a.cost;
+  }
+  function ratio(a, b) {
+    var sa = strength(a, b), sb = strength(b, a), r;
+    if (sa === 0 && sb === 0) r = 1;
+    else if (sb === 0) r = 3;
+    else r = sa / sb;
+    return Math.max(0.25, Math.min(3, r));
   }
   var MATCH = {};
   D.UNIT_KEYS.forEach(function (ka) {
     MATCH[ka] = {};
-    D.UNIT_KEYS.forEach(function (kb) {
-      var a = U[ka], b = U[kb];
-      var sa = Math.sqrt(dps(a, b) * a.hp) * a.count / a.period / a.cost;
-      var sb = Math.sqrt(dps(b, a) * b.hp) * b.count / b.period / b.cost;
-      var r;
-      if (sa === 0 && sb === 0) r = 1;
-      else if (sb === 0) r = 3;
-      else r = sa / sb;
-      MATCH[ka][kb] = Math.max(0.25, Math.min(3, r));
-    });
+    D.UNIT_KEYS.forEach(function (kb) { MATCH[ka][kb] = ratio(U[ka], U[kb]); });
   });
   AI.MATCH = MATCH;
 
@@ -60,14 +62,23 @@
     };
   }
 
+  // What a player has built: overall, and per lane (a building's row decides its lane).
+  function tally() {
+    var t = { count: {}, supply: 0, prod: 0, value: 0 };
+    D.UNIT_KEYS.forEach(function (k) { t.count[k] = 0; });
+    return t;
+  }
   function census(p) {
-    var c = { count: {}, total: 0, supply: 0, reactors: [], prod: 0, free: [] };
-    D.UNIT_KEYS.forEach(function (k) { c.count[k] = 0; });
+    var c = tally();
+    c.reactors = []; c.free = []; c.lane = [tally(), tally()];
+    var cols = D.GRID.cols;
     for (var i = 0; i < p.grid.length; i++) {
       var b = p.grid[i];
       if (!b) { c.free.push(i); continue; }
       if (b.u === 'reactor') { c.reactors.push({ i: i, b: b }); continue; }
-      c.count[b.u]++; c.prod++; c.supply += U[b.u].supply;
+      var l = c.lane[D.laneOfRow((i - i % cols) / cols)];
+      c.count[b.u]++; c.prod++; c.supply += U[b.u].supply; c.value += U[b.u].cost;
+      l.count[b.u]++; l.prod++; l.supply += U[b.u].supply; l.value += U[b.u].cost;
     }
     return c;
   }
@@ -78,9 +89,13 @@
     var foe = 1 - me;
     var nextThink = 30 + Math.floor(rng() * 20);
     var saveFor = null;     // unit key the AI is saving up for
+    var favour = rng() < 0.5 ? 0 : 1;   // the lane it is pushing
+    var nextFavour = 2400 + Math.floor(rng() * 1200);
+    var half = D.GRID.rows / 2;
     var lastNukeTick = -9999;
 
-    function pickCell(st, key, mine) {
+    // lane: 0 or 1 to build in that lane's block, -1 for wherever suits
+    function pickCell(st, key, mine, lane) {
       if (!mine.free.length) return -1;
       var cols = D.GRID.cols;
       var want;
@@ -96,8 +111,28 @@
       for (var n = 0; n < mine.free.length; n++) {
         var idx = mine.free[n];
         var c = idx % cols, r = (idx - c) / cols;
-        var score = Math.abs(c - want) * 2 + Math.abs(r - 3) * 0.6 + rng() * 2.2;
+        var rl = r < half ? 0 : 1;
+        var score = Math.abs(c - want) * 2 + Math.abs(r - (rl ? half * 1.5 - 0.5 : half * 0.5 - 0.5)) * 0.6 + rng() * 2.2;
+        if (lane >= 0 && rl !== lane) score += 50;        // the other lane only when this one is full
         if (score < bestScore) { bestScore = score; best = idx; }
+      }
+      return best;
+    }
+
+    // Which lane the next production building should feed. Hold both: a lane where the
+    // enemy has clearly more built, or is winning at my door, gets the building. Otherwise
+    // everything goes into the push lane, which moves to the enemy's weaker side now and then.
+    function pickLane(st, mine, theirs, th) {
+      if (st.tick >= nextFavour) {
+        nextFavour = st.tick + 1800 + Math.floor(rng() * 1800);
+        if (rng() < L.noise * 0.6) favour = rng() < 0.5 ? 0 : 1;
+        else if (theirs.lane[0].value !== theirs.lane[1].value) favour = theirs.lane[0].value < theirs.lane[1].value ? 0 : 1;
+      }
+      if (rng() < L.noise * 0.5) return rng() < 0.5 ? 0 : 1;
+      var best = favour, worst = 0;
+      for (var l = 0; l < 2; l++) {
+        var short = theirs.lane[l].value * 0.75 - mine.lane[l].value + (th.lane[l].foe - th.lane[l].mine) * 0.5;
+        if (short > worst) { worst = short; best = l; }
       }
       return best;
     }
@@ -105,18 +140,20 @@
     function threat(st) {
       // enemy vs friendly unit "value" near my nexus
       var nx = S.nexusOf(st, me);
-      var foeV = 0, myV = 0, cx = 0, cy = 0, cn = 0;
+      var foeV = 0, myV = 0, cn = 0;
+      var lane = [{ foe: 0, mine: 0 }, { foe: 0, mine: 0 }];
       for (var i = 0; i < st.units.length; i++) {
         var u = st.units[i];
         var dx = u.x - nx.x;
         if (dx < 0) dx = -dx;
-        if (dx > 1150) continue;
+        if (dx > D.WORLD_W / 2 - D.NEXUS.x) continue;       // my half of the map
         var d = U[u.k];
         var v = d.cost * d.period / (20 * d.count) * (u.hp / d.hp);
-        if (u.o === me) myV += v;
-        else { foeV += v; cx += u.x; cy += u.y; cn++; }
+        var ul = lane[D.laneOf(u.y)];
+        if (u.o === me) { myV += v; ul.mine += v; }
+        else { foeV += v; ul.foe += v; cn++; }
       }
-      return { foe: foeV, mine: myV, n: cn };
+      return { foe: foeV, mine: myV, n: cn, lane: lane };
     }
 
     function bestNukeSpot(st) {
@@ -127,7 +164,7 @@
         var a = st.units[i];
         if (a.o === me) continue;
         var ax = a.x - nx.x; if (ax < 0) ax = -ax;
-        if (ax > 1300) continue;
+        if (ax > D.WORLD_W / 2) continue;
         var v = 0;
         for (var j = 0; j < st.units.length; j++) {
           var b = st.units[j];
@@ -142,7 +179,9 @@
       return best ? { x: best.x, y: best.y, v: bestV } : null;
     }
 
-    function chooseUnit(st, p, mine, theirs) {
+    // `all` is everything I own (for the supply cap and tech pacing); `mine` and `theirs`
+    // are the two sides of the lane being built for, since that is who will meet.
+    function chooseUnit(st, p, all, mine, theirs) {
       var foeSupply = Math.max(1, theirs.supply);
       var myTotal = Math.max(1, mine.supply);
       var foeAir = 0;
@@ -163,7 +202,7 @@
         k = D.UNIT_KEYS[n];
         var d = U[k];
         if (d.tier > p.tier) continue;
-        if (mine.supply + d.supply > D.SUPPLY_CAP) continue;
+        if (all.supply + d.supply > D.SUPPLY_CAP) continue;
         var score = BASE_PREF[k];
         if (theirs.prod > 0) {
           var m = 0;
@@ -177,14 +216,29 @@
         if (d.hitsAir && foeAir > myAA * 0.8) score += (foeAir * 2.2 + 0.2) * L.counter * (k === 'skewer' ? 1.3 : 1);
         if (!d.hitsAir && !d.heal && foeAir > 0.3) score -= 0.4 * L.counter;
         if (FRONT[k] && k !== 'burster' && myFront < 0.3) score += 0.45;
-        if (d.heal) score += (mine.prod >= 6 && myMender < 0.1) ? 0.5 : -0.6;
-        if (d.tier === 1 && p.tier === 3 && mine.prod > 12) score -= 0.25;
+        if (d.heal) score += (mine.prod >= 4 && myMender < 0.1) ? 0.5 : -0.6;
+        if (d.tier === 1 && p.tier === 3 && all.prod > 12) score -= 0.25;
         // do not pile everything into one building type
         score -= L.spread * (mine.count[k] * d.supply / myTotal);
         score += (rng() - 0.5) * 2 * L.noise;
         if (score > bestScore) { bestScore = score; best = k; }
       }
       return best;
+    }
+
+    // Which upgrade path suits what the enemy has built: compare the finished paths
+    // against their army. Abilities the estimate cannot see are left to the dice.
+    function choosePath(k, theirs) {
+      var score = [0, 0], full = D.UPGRADES[k][0].steps.length;
+      for (var path = 0; path < 2; path++) {
+        var v = D.VARIANTS[k][path === 0 ? D.upCode(full, 0) : D.upCode(0, full)];
+        for (var q = 0; q < D.UNIT_KEYS.length; q++) {
+          var kb = D.UNIT_KEYS[q];
+          if (theirs.count[kb]) score[path] += theirs.count[kb] * U[kb].supply / Math.max(1, theirs.supply) * Math.log(ratio(v, U[kb]));
+        }
+        score[path] = score[path] * L.counter + (rng() - 0.5) * (0.5 + L.noise);
+      }
+      return score[1] > score[0] ? 1 : 0;
     }
 
     function think(st) {
@@ -211,10 +265,12 @@
 
       // --- turrets when the base is taking hits or a push keeps arriving
       if ((danger && th.foe > 150) || hurtBase) {
+        var hot = th.lane[1].foe > th.lane[0].foe ? 1 : 0;      // pad p guards lane p
         for (i = 0; i < 2; i++) {
-          var tr = S.turretOf(st, me, i);
-          if (tr.lvl === 0 && money >= D.TURRET.cost) { spend({ t: 't', p: i }, D.TURRET.cost); break; }
-          if (tr.lvl === 1 && tr.build === 0 && money >= D.TURRET.upCost + 100 && p.income > 120) { spend({ t: 'u', p: i }, D.TURRET.upCost); break; }
+          var pad = i === 0 ? hot : 1 - hot;
+          var tr = S.turretOf(st, me, pad);
+          if (tr.lvl === 0 && money >= D.TURRET.cost) { spend({ t: 't', p: pad }, D.TURRET.cost); break; }
+          if (tr.lvl === 1 && tr.build === 0 && money >= D.TURRET.upCost + 100 && p.income > 120) { spend({ t: 'u', p: pad }, D.TURRET.upCost); break; }
         }
       }
 
@@ -228,7 +284,7 @@
       // --- economy: reactors and their upgrades
       var wantReactors = Math.min(D.REACTOR.max, Math.floor((mine.prod + 1) / 2 * L.eco + 0.01));
       if (!danger && mine.reactors.length < wantReactors && money >= D.REACTOR.cost && mine.free.length > 0) {
-        cell = pickCell(st, 'reactor', mine);
+        cell = pickCell(st, 'reactor', mine, -1);
         if (cell >= 0) {
           col = cell % D.GRID.cols; row = (cell - col) / D.GRID.cols;
           spend({ t: 'b', u: 'reactor', c: col, r: row }, D.REACTOR.cost);
@@ -251,11 +307,34 @@
         }
       }
 
+      // --- unit upgrades: back the unit type with the most minerals behind it. Early on
+      // an upgrade must cover a lot of buildings to beat simply building another one.
+      if (!danger && rng() < L.research) {
+        var crowded = mine.supply >= D.SUPPLY_CAP - 6 || mine.free.length <= 2;
+        var upKey = null, upPath = 0, upCost = 0, upVal = crowded ? 0.8 : 2;
+        for (i = 0; i < D.UNIT_KEYS.length; i++) {
+          var uk = D.UNIT_KEYS[i];
+          if (!mine.count[uk]) continue;
+          var la = D.upLevel(p.up[i], 0), lb = D.upLevel(p.up[i], 1);
+          var path = la ? 0 : (lb ? 1 : -1);          // stay on the path already started
+          var lv = la || lb;
+          if (lv >= D.UPGRADES[uk][0].steps.length) continue;
+          var val = mine.count[uk] * U[uk].cost / D.upCost(uk, lv);
+          if (val > upVal) { upVal = val; upKey = uk; upPath = path; upCost = D.upCost(uk, lv); }
+        }
+        if (upKey && money >= upCost) {
+          if (upPath < 0) upPath = choosePath(upKey, theirs);
+          spend({ t: 'x', u: upKey, p: upPath }, upCost);
+        }
+      }
+
       // --- army
       var capped = mine.supply >= D.SUPPLY_CAP || mine.free.length === 0;
       var guard = 0;
       while (!capped && guard++ < 4) {
-        var key = saveFor && U[saveFor].tier <= p.tier && mine.supply + U[saveFor].supply <= D.SUPPLY_CAP ? saveFor : chooseUnit(st, p, mine, theirs);
+        var ln = pickLane(st, mine, theirs, th);
+        var foeL = theirs.lane[ln].prod ? theirs.lane[ln] : theirs;      // an empty lane: plan against their whole army
+        var key = saveFor && U[saveFor].tier <= p.tier && mine.supply + U[saveFor].supply <= D.SUPPLY_CAP ? saveFor : chooseUnit(st, p, mine, mine.lane[ln], foeL);
         if (!key) { capped = true; break; }
         var def = U[key];
         if (money < def.cost) {
@@ -271,12 +350,14 @@
           if (!alt || !danger) break;
           key = alt; def = U[key];
         }
-        cell = pickCell(st, key, mine);
+        cell = pickCell(st, key, mine, ln);
         if (cell < 0) break;
         col = cell % D.GRID.cols; row = (cell - col) / D.GRID.cols;
         spend({ t: 'b', u: key, c: col, r: row }, def.cost);
         mine.free.splice(mine.free.indexOf(cell), 1);
-        mine.count[key]++; mine.prod++; mine.supply += def.supply;
+        mine.count[key]++; mine.prod++; mine.supply += def.supply; mine.value += def.cost;
+        var built = mine.lane[D.laneOfRow(row)];
+        built.count[key]++; built.prod++; built.supply += def.supply; built.value += def.cost;
         saveFor = null;
         if (mine.supply >= D.SUPPLY_CAP) break;
       }
